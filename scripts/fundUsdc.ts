@@ -6,7 +6,7 @@ async function main() {
   const { ethers } = connection;
 
   // 2. Target investor wallet address
-  const investorWalletAddress = "0xAcDd3ab548a90b949D63c95049C4CA1b55816499";
+  const investorWalletAddress = "0x6f89832511F7ded297A6c2cB8946e131b90db7ea";
 
   // 3. The MockUSDC contract address from your deployment
   const mockUSDCAddress = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
