@@ -5,7 +5,7 @@ async function main() {
   const { ethers } = connection;
 
   const [sender] = await ethers.getSigners();
-  const target = "0x5423EAE4Aa8477A3ce16D2d94fDdE8e92898c464";
+  const target = "0x58B5B9A371495109B8Bb026E7644769cF77f1600";
 
   console.log(`Funding ${target} from ${sender.address}...`);
 
