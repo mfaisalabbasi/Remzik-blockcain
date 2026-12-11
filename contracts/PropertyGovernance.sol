@@ -2,7 +2,6 @@
 pragma solidity ^0.8.28;
 
 import "@openzeppelin/contracts/access/Ownable.sol";
-// Changed from ERC20Votes to standard IERC20 for clean balance checking
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 contract PropertyGovernance is Ownable {
@@ -18,7 +17,7 @@ contract PropertyGovernance is Ownable {
     IERC20 public token;
     address public factory;
     address public treasury;
-    
+
     uint256 public proposalCount;
     mapping(uint256 => Proposal) public proposals;
     mapping(uint256 => mapping(address => bool)) public hasVoted;
@@ -30,11 +29,13 @@ contract PropertyGovernance is Ownable {
     event TokenLinked(address indexed tokenAddress);
 
     constructor(
-        address _factory, 
-        address _treasury, 
+        address _factory,
+        address _treasury,
         address _token,
         address _admin
     ) Ownable(_admin) {
+        require(_factory != address(0), "Governance: Invalid factory");
+        require(_admin != address(0), "Governance: Invalid admin");
         factory = _factory;
         treasury = _treasury;
         if (_token != address(0)) {
@@ -44,12 +45,16 @@ contract PropertyGovernance is Ownable {
 
     function setToken(address _token) external {
         require(msg.sender == factory || msg.sender == owner(), "Unauthorized");
+        require(_token != address(0), "Governance: Invalid token");
         require(address(token) == address(0), "Governance: Token already linked");
         token = IERC20(_token);
         emit TokenLinked(_token);
     }
 
     function createProposal(string memory _description, uint256 _duration) external onlyOwner {
+        require(bytes(_description).length > 0, "Proposal: Empty description");
+        require(_duration > 0, "Proposal: Invalid duration");
+
         proposalCount++;
         proposals[proposalCount] = Proposal({
             description: _description,
@@ -63,12 +68,12 @@ contract PropertyGovernance is Ownable {
     }
 
     function vote(uint256 _proposalId, bool _support) external {
+        require(address(token) != address(0), "Governance: Token not linked");
         Proposal storage p = proposals[_proposalId];
         require(p.exists, "Proposal: Does not exist");
         require(block.timestamp < p.deadline, "Proposal: Voting period ended");
         require(!hasVoted[_proposalId][msg.sender], "Proposal: Already voted");
 
-        // 🛡️ Fintech-Grade Direct Balance Check (1 Token = 1 Vote)
         uint256 weight = token.balanceOf(msg.sender);
         require(weight > 0, "Proposal: No voting power");
 
@@ -87,7 +92,7 @@ contract PropertyGovernance is Ownable {
         require(p.voteYes > p.voteNo, "Proposal: Majority not reached");
 
         p.executed = true;
-        
+
         if (keccak256(bytes(p.description)) == keccak256(bytes("LIQUIDATE"))) {
             require(address(token) != address(0), "Governance: Token not linked");
             (bool success, bytes memory returndata) = address(token).call(abi.encodeWithSignature("activateLiquidation()"));
@@ -103,13 +108,13 @@ contract PropertyGovernance is Ownable {
             }
             emit LiquidationActivated(address(token));
         }
-        
+
         emit ProposalExecuted(_proposalId, p.description);
     }
 
     function emergencyLiquidate() external onlyOwner {
         require(address(token) != address(0), "Governance: Token not linked");
-        
+
         (bool success, bytes memory returndata) = address(token).call(abi.encodeWithSignature("activateLiquidation()"));
         if (!success) {
             if (returndata.length > 0) {

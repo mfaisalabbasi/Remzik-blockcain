@@ -7,12 +7,11 @@ import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 contract YieldNotary is Ownable, ReentrancyGuard {
-    
     IERC20 public immutable stablecoin;
-    
+
     // batchId => Merkle Root
     mapping(bytes32 => bytes32) public batchMerkleRoots;
-    
+
     // batchId => account => claimed status
     mapping(bytes32 => mapping(address => bool)) public isClaimed;
 
@@ -20,7 +19,7 @@ contract YieldNotary is Ownable, ReentrancyGuard {
     event YieldBatchMerkleRecorded(bytes32 indexed batchId, address indexed property, bytes32 merkleRoot, uint256 totalAmount, uint256 timestamp);
     event YieldClaimed(bytes32 indexed batchId, address indexed account, uint256 amount, uint256 timestamp);
 
-    constructor(address _initialOwner, address _stablecoin) Ownable(_initialOwner) { 
+    constructor(address _initialOwner, address _stablecoin) Ownable(_initialOwner) {
         require(_stablecoin != address(0), "Invalid stablecoin address");
         stablecoin = IERC20(_stablecoin);
     }
@@ -31,17 +30,17 @@ contract YieldNotary is Ownable, ReentrancyGuard {
     }
 
     function recordYieldWithMerkle(
-        bytes32 _batchId, 
-        address _property, 
-        bytes32 _merkleRoot, 
+        bytes32 _batchId,
+        address _property,
+        bytes32 _merkleRoot,
         uint256 _totalAmount
     ) external onlyOwner {
         require(_property != address(0), "Invalid property address");
         require(_merkleRoot != bytes32(0), "Invalid Merkle root");
         require(_totalAmount > 0, "Invalid total amount");
-        
+
         batchMerkleRoots[_batchId] = _merkleRoot;
-        
+
         emit YieldBatchMerkleRecorded(_batchId, _property, _merkleRoot, _totalAmount, block.timestamp);
     }
 
@@ -52,15 +51,14 @@ contract YieldNotary is Ownable, ReentrancyGuard {
         uint256 _amount,
         bytes32[] calldata _merkleProof
     ) external nonReentrant {
+        require(msg.sender == _account, "Caller must be beneficiary");
         require(!isClaimed[_batchId][_account], "Yield already claimed");
-        
+
         bytes32 root = batchMerkleRoots[_batchId];
         require(root != bytes32(0), "Invalid or inactive batch root");
 
-        // Match OpenZeppelin StandardMerkleTree leaf standard format ['address', 'uint256']
         bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(_account, _amount))));
-        
-        // Handle both single-item trees (empty proof) and multi-leaf trees securely
+
         if (_merkleProof.length == 0) {
             require(leaf == root, "Invalid Merkle root match");
         } else {

@@ -37,24 +37,23 @@ contract RemzikMarketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable
     mapping(string => Listing) public listings;
     mapping(address => bool) public acceptedPaymentTokens;
 
-    // Custom reentrancy guard states for upgradeable safety
     uint256 private _status;
     uint256 private constant _NOT_ENTERED = 1;
     uint256 private constant _ENTERED = 2;
 
     event ListingCreated(
-        string indexed listingId, 
-        address indexed seller, 
-        address token, 
-        address paymentToken, 
-        uint256 amount, 
+        string indexed listingId,
+        address indexed seller,
+        address token,
+        address paymentToken,
+        uint256 amount,
         uint256 pricePerUnit
     );
     event ListingCancelled(string indexed listingId, address indexed seller);
     event TradeExecuted(
-        string indexed listingId, 
-        address indexed seller, 
-        address indexed buyer, 
+        string indexed listingId,
+        address indexed seller,
+        address indexed buyer,
         address paymentToken,
         uint256 paymentAmount,
         uint256 tokenAmount
@@ -66,12 +65,13 @@ contract RemzikMarketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable
     }
 
     function initialize(
-        address _registry, 
+        address _registry,
         address _priceOracle,
         address initialOwner
     ) external initializer {
         require(_registry != address(0), "Registry cannot be zero address");
         require(_priceOracle != address(0), "Oracle cannot be zero address");
+        require(initialOwner != address(0), "Owner cannot be zero address");
 
         __Ownable_init(initialOwner);
         _status = _NOT_ENTERED;
@@ -92,37 +92,33 @@ contract RemzikMarketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable
         acceptedPaymentTokens[token] = status;
     }
 
-   function _checkPriceBand(address token, uint256 totalTradePrice, uint256 amount) internal view {
+    function _checkPriceBand(address token, uint256 totalTradePrice, uint256 amount) internal view {
         (uint256 minPerToken, uint256 maxPerToken) = priceOracle.getPriceBand(token);
         require(amount > 0, "Invalid amount");
 
-        // 🛡️ Fix: Remove the extra * 1e18 multiplication.
-        // totalTradePrice is in 6 decimals (USDC). Multiplying by 1e12 converts it to 18 decimals,
-        // which matches the 18-decimal scale set by OracleService.
-        uint256 pricePerToken = (totalTradePrice * 1e12) / amount; 
-        
-        uint256 buffer = minPerToken / 100; // 1% buffer
+        uint256 pricePerToken = (totalTradePrice * 1e12) / amount;
+
+        uint256 buffer = minPerToken / 100;
         uint256 effectiveMin = (minPerToken > buffer) ? (minPerToken - buffer) : 0;
         uint256 effectiveMax = maxPerToken + buffer;
-        
+
         require(pricePerToken >= effectiveMin && pricePerToken <= effectiveMax, "Price outside permitted band");
     }
 
-    // --- LISTING LOGIC (WITH ESCROW) ---
     function createListing(
-        string calldata listingId, 
-        address token, 
+        string calldata listingId,
+        address token,
         address paymentToken,
-        uint256 amount, 
+        uint256 amount,
         uint256 pricePerUnit
     ) external nonReentrant {
+        require(bytes(listingId).length > 0, "Empty listingId");
         require(listings[listingId].seller == address(0), "Listing already exists");
         require(registry.isClearToTrade(msg.sender), "Seller not verified");
         require(acceptedPaymentTokens[paymentToken], "Payment token not accepted");
         require(amount > 0, "Amount must be greater than zero");
         require(pricePerUnit > 0, "Price must be greater than zero");
 
-        // Transfer property tokens from seller into marketplace escrow contract
         IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
 
         listings[listingId] = Listing({
@@ -137,7 +133,6 @@ contract RemzikMarketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable
         emit ListingCreated(listingId, msg.sender, token, paymentToken, amount, pricePerUnit);
     }
 
-    // --- CANCELLATION LOGIC (REFUND FROM ESCROW) ---
     function cancelListing(string calldata listingId) external nonReentrant {
         Listing storage listing = listings[listingId];
         require(listing.active, "Listing inactive");
@@ -145,26 +140,23 @@ contract RemzikMarketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable
 
         listing.active = false;
 
-        // Return escrowed tokens back to the seller
         IERC20(listing.token).safeTransfer(listing.seller, listing.amount);
 
         emit ListingCancelled(listingId, listing.seller);
     }
 
-    // --- ATOMIC ON-CHAIN SETTLEMENT ---
     function executeOnChainTrade(
         string calldata listingId,
         uint256 purchaseAmount
     ) external nonReentrant {
         Listing storage listing = listings[listingId];
-        
+
         require(listing.active, "Listing inactive");
         require(msg.sender != listing.seller, "Seller cannot buy own listing");
         require(purchaseAmount > 0 && purchaseAmount <= listing.amount, "Invalid purchase amount");
         require(registry.isClearToTrade(msg.sender), "Buyer not verified");
         require(registry.isClearToTrade(listing.seller), "Seller not verified");
 
-        // Emergency Liquidation Shield check on asset token
         (bool success, bytes memory data) = listing.token.staticcall(abi.encodeWithSignature("paused()"));
         require(success, "Marketplace: Failed to check token pause status");
         bool isPaused = abi.decode(data, (bool));
@@ -172,7 +164,6 @@ contract RemzikMarketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable
 
         uint256 totalPayment = purchaseAmount * listing.pricePerUnit;
 
-        // Verify price against Oracle bands
         _checkPriceBand(listing.token, totalPayment, purchaseAmount);
 
         if (purchaseAmount == listing.amount) {
@@ -181,10 +172,7 @@ contract RemzikMarketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable
             listing.amount -= purchaseAmount;
         }
 
-        // 1. Transfer Payment Token from Buyer to Seller
         IERC20(listing.paymentToken).safeTransferFrom(msg.sender, listing.seller, totalPayment);
-
-        // 2. Release Escrowed Asset Tokens from Marketplace to Buyer
         IERC20(listing.token).safeTransfer(msg.sender, purchaseAmount);
 
         emit TradeExecuted(
@@ -210,12 +198,12 @@ contract RemzikMarketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable
 
     uint256[47] private __gap;
 
-    // --- OFF-CHAIN ESCROW ON-CHAIN RELEASE ---
     function releaseOffChainEscrowTrade(
         string calldata listingId,
         address buyer,
         uint256 tokenAmount
     ) external onlyOwner nonReentrant {
+        require(buyer != address(0), "Invalid buyer address");
         Listing storage listing = listings[listingId];
         require(listing.active, "Listing inactive");
         require(tokenAmount > 0 && tokenAmount <= listing.amount, "Invalid token amount");
@@ -226,7 +214,6 @@ contract RemzikMarketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable
             listing.amount -= tokenAmount;
         }
 
-        // Release escrowed asset tokens straight to the buyer (Payment was handled off-chain)
         IERC20(listing.token).safeTransfer(buyer, tokenAmount);
 
         emit TradeExecuted(
