@@ -2,7 +2,6 @@ import hre from "hardhat";
 import { upgrades } from "@openzeppelin/hardhat-upgrades";
 
 async function main() {
-  // 1. Establish network connection & create upgrades instance
   const connection = await hre.network.create();
   const { ethers } = connection;
   const upgradesApi = await upgrades(hre, connection);
@@ -19,7 +18,6 @@ async function main() {
     const mockUSDCAddress = await mockUSDC.getAddress();
     console.log("-> MockUSDC deployed to:", mockUSDCAddress);
 
-    // Mint some initial MockUSDC to the deployer/test wallet
     const initialMint = ethers.parseUnits("100000", 6); // 100,000 USDC
     let tx = await mockUSDC.mint(deployer.address, initialMint);
     await tx.wait();
@@ -119,14 +117,12 @@ async function main() {
     const marketplaceAddress = await marketplace.getAddress();
     console.log("-> RemzikMarketplace Proxy deployed to:", marketplaceAddress);
 
-    // 🛡️ Whitelist MockUSDC as an accepted payment token in the Marketplace
     tx = await marketplace.setPaymentTokenStatus(mockUSDCAddress, true);
     await tx.wait();
     console.log(
       "-> MockUSDC whitelisted as an accepted payment token in RemzikMarketplace!",
     );
 
-    // 🛡️ Whitelist RemzikMarketplace address in IdentityRegistry so escrow transfers pass compliance checks
     tx = await registry.setVerificationStatus(marketplaceAddress, true);
     await tx.wait();
     console.log(
@@ -144,7 +140,7 @@ async function main() {
       treasuryVaultAddress,
     );
 
-    // 9. Deploy Yield Notary (updated constructor arguments: initialOwner, stablecoin)
+    // 9. Deploy Yield Notary
     console.log("\n[8/8] Deploying YieldNotary...");
     const YieldNotary = await ethers.getContractFactory("YieldNotary");
     const yieldNotary = await YieldNotary.deploy(
@@ -158,7 +154,6 @@ async function main() {
     // 10. Post-Deployment Configuration & RBAC Bindings
     console.log("\n--- Post-Deployment Configuration ---");
 
-    // Compute role hashes directly to bypass TypeScript artifact typing mismatches
     const kycManagerRole = ethers.keccak256(
       ethers.toUtf8Bytes("KYC_MANAGER_ROLE"),
     );
@@ -171,80 +166,50 @@ async function main() {
     );
 
     if (!(await registry.hasRole(kycManagerRole, deployer.address))) {
-      const txRole1 = await registry.grantRole(
-        kycManagerRole,
-        deployer.address,
-      );
-      await txRole1.wait();
+      await (await registry.grantRole(kycManagerRole, deployer.address)).wait();
     }
     if (!(await registry.hasRole(operatorRole, deployer.address))) {
-      const txRole2 = await registry.grantRole(operatorRole, deployer.address);
-      await txRole2.wait();
+      await (await registry.grantRole(operatorRole, deployer.address)).wait();
     }
-
-    // Grant ASSET_FACTORY_ROLE to AssetFactory Proxy
     if (!(await registry.hasRole(assetFactoryRole, factoryAddress))) {
-      const txRole3 = await registry.grantRole(
-        assetFactoryRole,
-        factoryAddress,
-      );
-      await txRole3.wait();
+      await (await registry.grantRole(assetFactoryRole, factoryAddress)).wait();
       console.log(
         "-> ASSET_FACTORY_ROLE granted to AssetFactory Proxy on IdentityRegistry!",
       );
     }
-
-    // Grant ASSET_DEPLOYER_ROLE to deployer on AssetFactory Proxy
     if (!(await factory.hasRole(assetDeployerRole, deployer.address))) {
-      const txRole4 = await factory.grantRole(
-        assetDeployerRole,
-        deployer.address,
-      );
-      await txRole4.wait();
+      await (
+        await factory.grantRole(assetDeployerRole, deployer.address)
+      ).wait();
       console.log(
-        "-> ASSET_DEPLOYER_ROLE successfully forced and granted to deployer on AssetFactory!",
+        "-> ASSET_DEPLOYER_ROLE granted to deployer on AssetFactory!",
       );
     }
 
-    // Bind RecoveryManager inside Identity Registry
-    tx = await registry.setRecoveryManager(recoveryManagerAddress);
-    await tx.wait();
-    console.log(
-      "-> RecoveryManager bound to IdentityRegistry Proxy successfully!",
-    );
+    await (await registry.setRecoveryManager(recoveryManagerAddress)).wait();
+    console.log("-> RecoveryManager bound to IdentityRegistry Proxy!");
 
-    // Link TokenDeployer & GovDeployer implementations to AssetFactory Proxy
-    tx = await factory.setDeployers(tokenDeployerAddress, govDeployerAddress);
-    await tx.wait();
-    console.log(
-      "-> TokenDeployer & GovDeployer linked to AssetFactory successfully!",
-    );
+    await (
+      await factory.setDeployers(tokenDeployerAddress, govDeployerAddress)
+    ).wait();
+    console.log("-> TokenDeployer & GovDeployer linked to AssetFactory!");
 
-    // Bind TreasuryVault Implementation inside AssetFactory
-    tx = await factory.setTreasuryVaultImplementation(treasuryVaultAddress);
-    await tx.wait();
-    console.log(
-      "-> TreasuryVault implementation linked to AssetFactory successfully!",
-    );
+    await (
+      await factory.setTreasuryVaultImplementation(treasuryVaultAddress)
+    ).wait();
+    console.log("-> TreasuryVault implementation linked to AssetFactory!");
 
-    // Configure default stablecoin inside AssetFactory
-    tx = await factory.setDefaultStablecoin(mockUSDCAddress);
-    await tx.wait();
-    console.log(
-      "-> Default MockUSDC registered in AssetFactory for auto-whitelisting!",
-    );
+    await (await factory.setDefaultStablecoin(mockUSDCAddress)).wait();
+    console.log("-> Default MockUSDC registered in AssetFactory!");
 
-    // Configure marketplace reference inside AssetFactory
-    tx = await factory.setMarketplace(marketplaceAddress);
-    await tx.wait();
-    console.log(
-      "-> RemzikMarketplace linked to AssetFactory for automated compliance bypass!",
-    );
+    await (await factory.setMarketplace(marketplaceAddress)).wait();
+    console.log("-> RemzikMarketplace linked to AssetFactory!");
 
     // --- SUMMARY ---
     console.log("\n=======================================");
     console.log("   DEPLOYED DEPLOYMENT SUMMARY FOR .ENV ");
     console.log("=======================================");
+    console.log(`DEFAULT_STABLECOIN_ADDRESS=${mockUSDCAddress}`);
     console.log(`NEXT_PUBLIC_STABLECOIN_ADDRESS=${mockUSDCAddress}`);
     console.log(`COMPLIANCE_CONTRACT_ADDRESS=${registryAddress}`);
     console.log(`ASSET_FACTORY_CONTRACT_ADDRESS=${factoryAddress}`);

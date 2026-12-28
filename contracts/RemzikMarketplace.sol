@@ -17,20 +17,25 @@ interface IPriceOracle {
 
 /**
  * @title RemzikMarketplace
- * @notice UUPS Upgradeable production version with fixed-price escrow enforcement, payment whitelisting, and atomic settlement.
+ * @notice UUPS Upgradeable secondary marketplace with escrowed 18-decimal tranche tokens,
+ *         6-decimal payment token pricing, atomic on-chain settlement, and owner-controlled
+ *         off-chain escrow release.
  */
 contract RemzikMarketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     using SafeERC20 for IERC20;
+
+    uint256 private constant TOKEN_SCALE = 1e18;
+    uint256 private constant PAYMENT_TO_TOKEN_SCALE = 1e12; // 6-dec payment -> 18-dec price
 
     IIdentityRegistry public registry;
     IPriceOracle public priceOracle;
 
     struct Listing {
         address seller;
-        address token;          // Asset token contract address
-        address paymentToken;   // Accepted payment token (e.g., MockUSDC)
-        uint256 amount;         // Number of tokens listed
-        uint256 pricePerUnit;   // Fixed price per token unit (scaled to payment token decimals)
+        address token;          // 18-decimal RemzikAssetToken address
+        address paymentToken;   // 6-decimal payment token (e.g., MockUSDC)
+        uint256 amount;         // 18-decimal token amount escrowed in marketplace
+        uint256 pricePerUnit;   // Price per 1 full token unit in paymentToken decimals (6)
         bool active;
     }
 
@@ -92,17 +97,27 @@ contract RemzikMarketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable
         acceptedPaymentTokens[token] = status;
     }
 
-    function _checkPriceBand(address token, uint256 totalTradePrice, uint256 amount) internal view {
+    function _checkPriceBand(
+        address token,
+        uint256 totalPayment6Dec,
+        uint256 amount18Dec
+    ) internal view {
+        require(amount18Dec > 0, "Invalid amount");
         (uint256 minPerToken, uint256 maxPerToken) = priceOracle.getPriceBand(token);
-        require(amount > 0, "Invalid amount");
+        if (minPerToken == 0 && maxPerToken == 0) {
+            return;
+        }
 
-        uint256 pricePerToken = (totalTradePrice * 1e12) / amount;
+        uint256 pricePerToken18 = (totalPayment6Dec * TOKEN_SCALE * PAYMENT_TO_TOKEN_SCALE) / amount18Dec;
 
         uint256 buffer = minPerToken / 100;
         uint256 effectiveMin = (minPerToken > buffer) ? (minPerToken - buffer) : 0;
         uint256 effectiveMax = maxPerToken + buffer;
 
-        require(pricePerToken >= effectiveMin && pricePerToken <= effectiveMax, "Price outside permitted band");
+        require(
+            pricePerToken18 >= effectiveMin && pricePerToken18 <= effectiveMax,
+            "Price outside permitted band"
+        );
     }
 
     function createListing(
@@ -139,7 +154,6 @@ contract RemzikMarketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable
         require(msg.sender == listing.seller || msg.sender == owner(), "Unauthorized");
 
         listing.active = false;
-
         IERC20(listing.token).safeTransfer(listing.seller, listing.amount);
 
         emit ListingCancelled(listingId, listing.seller);
@@ -162,7 +176,8 @@ contract RemzikMarketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable
         bool isPaused = abi.decode(data, (bool));
         require(!isPaused, "Marketplace: Token is paused due to emergency liquidation");
 
-        uint256 totalPayment = purchaseAmount * listing.pricePerUnit;
+        uint256 totalPayment = (purchaseAmount * listing.pricePerUnit) / TOKEN_SCALE;
+        require(totalPayment > 0, "Payment too small");
 
         _checkPriceBand(listing.token, totalPayment, purchaseAmount);
 
@@ -185,19 +200,6 @@ contract RemzikMarketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable
         );
     }
 
-    function getListing(string calldata listingId) external view returns (Listing memory) {
-        return listings[listingId];
-    }
-
-    function updatePriceOracle(address _newOracle) external onlyOwner {
-        require(_newOracle != address(0), "Invalid address");
-        priceOracle = IPriceOracle(_newOracle);
-    }
-
-    function _authorizeUpgrade(address newImplementation) internal override onlyOwner {}
-
-    uint256[47] private __gap;
-
     function releaseOffChainEscrowTrade(
         string calldata listingId,
         address buyer,
@@ -207,6 +209,8 @@ contract RemzikMarketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable
         Listing storage listing = listings[listingId];
         require(listing.active, "Listing inactive");
         require(tokenAmount > 0 && tokenAmount <= listing.amount, "Invalid token amount");
+        require(registry.isClearToTrade(buyer), "Buyer not verified");
+        require(registry.isClearToTrade(listing.seller), "Seller not verified");
 
         if (tokenAmount == listing.amount) {
             listing.active = false;
@@ -225,4 +229,17 @@ contract RemzikMarketplace is Initializable, UUPSUpgradeable, OwnableUpgradeable
             tokenAmount
         );
     }
+
+    function getListing(string calldata listingId) external view returns (Listing memory) {
+        return listings[listingId];
+    }
+
+    function updatePriceOracle(address _newOracle) external onlyOwner {
+        require(_newOracle != address(0), "Invalid address");
+        priceOracle = IPriceOracle(_newOracle);
+    }
+
+    function _authorizeUpgrade(address newImplementation) internal override onlyOwner {}
+
+    uint256[47] private __gap;
 }
